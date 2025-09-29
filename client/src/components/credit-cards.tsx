@@ -1,15 +1,17 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Edit3 } from "lucide-react";
+import { Plus, Edit3, Edit, Trash2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { apiRequest } from "@/lib/queryClient";
 import type { Card as CardType, InsertCard } from "@shared/schema";
 
 const addCardSchema = z.object({
@@ -35,6 +37,8 @@ const getGradientClass = (type: string) => {
 
 export function CreditCards() {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+  const [editingCard, setEditingCard] = useState<CardType | null>(null);
   const [isSecretMode, setIsSecretMode] = useState(false);
   const queryClient = useQueryClient();
   
@@ -44,14 +48,16 @@ export function CreditCards() {
 
   const selectCardMutation = useMutation({
     mutationFn: async (cardId: string) => {
-      const response = await fetch(`/api/cards/${cardId}/select`, { method: "POST" });
-      if (!response.ok) throw new Error("Failed to select card");
+      const response = await apiRequest("POST", `/api/cards/${cardId}/select`);
       return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/cards"] });
       queryClient.invalidateQueries({ queryKey: ["/api/analytics/overview"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/analytics/trends"] });
       queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions/categories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolio/history"] });
     },
   });
 
@@ -64,18 +70,54 @@ export function CreditCards() {
         isSelected: "false"
       };
       
-      const response = await fetch("/api/cards", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(insertCard),
-      });
-      
-      if (!response.ok) throw new Error("Failed to add card");
+      const response = await apiRequest("POST", "/api/cards", insertCard);
       return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/cards"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/analytics/overview"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/analytics/trends"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions/categories"] });
       setIsAddDialogOpen(false);
+      form.reset();
+    },
+  });
+
+  const editCardMutation = useMutation({
+    mutationFn: async ({ cardId, cardData }: { cardId: string; cardData: AddCardForm }) => {
+      const updateCard: Partial<InsertCard> = {
+        ...cardData,
+        gradient: getGradientClass(cardData.type),
+        creditLimit: cardData.creditLimit || null,
+      };
+      
+      const response = await apiRequest("PATCH", `/api/cards/${cardId}`, updateCard);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/cards"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/analytics/overview"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/analytics/trends"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions/categories"] });
+      setIsEditDialogOpen(false);
+      setEditingCard(null);
+      editForm.reset();
+    },
+  });
+
+  const deleteCardMutation = useMutation({
+    mutationFn: async (cardId: string) => {
+      const response = await apiRequest("DELETE", `/api/cards/${cardId}`);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/cards"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/analytics/overview"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/analytics/trends"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions/categories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolio/history"] });
     },
   });
 
@@ -92,12 +134,49 @@ export function CreditCards() {
     },
   });
 
+  const editForm = useForm<AddCardForm>({
+    resolver: zodResolver(addCardSchema),
+    defaultValues: {
+      type: "visa",
+      lastFour: "",
+      cardholderName: "",
+      expiryDate: "",
+      cardType: "debit",
+      balance: "0.00",
+      creditLimit: "",
+    },
+  });
+
   const onSubmit = (data: AddCardForm) => {
     addCardMutation.mutate(data);
   };
 
+  const onEditSubmit = (data: AddCardForm) => {
+    if (editingCard) {
+      editCardMutation.mutate({ cardId: editingCard.id, cardData: data });
+    }
+  };
+
   const handleCardSelect = (cardId: string) => {
     selectCardMutation.mutate(cardId);
+  };
+
+  const handleEditCard = (card: CardType) => {
+    setEditingCard(card);
+    editForm.reset({
+      type: card.type as "visa" | "mastercard" | "amex",
+      lastFour: card.lastFour,
+      cardholderName: card.cardholderName,
+      expiryDate: card.expiryDate,
+      cardType: card.cardType as "debit" | "credit" | "platinum",
+      balance: card.balance,
+      creditLimit: card.creditLimit || "",
+    });
+    setIsEditDialogOpen(true);
+  };
+
+  const handleDeleteCard = (cardId: string) => {
+    deleteCardMutation.mutate(cardId);
   };
 
   if (isLoading) {
@@ -444,6 +523,7 @@ export function CreditCards() {
               size="sm"
               onClick={() => setIsSecretMode(!isSecretMode)}
               className="text-xs"
+              data-testid="toggle-secret-mode"
             >
               <Edit3 className="w-3 h-3 mr-1" />
               {isSecretMode ? "Exit Edit" : "Edit Mode"}
@@ -611,6 +691,52 @@ export function CreditCards() {
                   SELECTED
                 </div>
               )}
+              {isSecretMode && (
+                <div className="absolute top-2 left-2 flex gap-1">
+                  <Button 
+                    size="sm" 
+                    variant="secondary" 
+                    className="h-6 w-6 p-0"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleEditCard(card);
+                    }}
+                    data-testid={`edit-card-${card.id}`}
+                  >
+                    <Edit className="w-3 h-3" />
+                  </Button>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button 
+                        size="sm" 
+                        variant="destructive" 
+                        className="h-6 w-6 p-0"
+                        onClick={(e) => e.stopPropagation()}
+                        data-testid={`delete-card-${card.id}`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Delete Card</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          Are you sure you want to delete this card? This action cannot be undone and will remove all associated transactions.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction 
+                          onClick={() => handleDeleteCard(card.id)}
+                          className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        >
+                          Delete Card
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
+              )}
               <div className="flex justify-between items-start mb-8">
                 <div className="text-white/80 text-sm uppercase">{card.type}</div>
                 <div className="text-white/80 text-sm uppercase">{card.cardType}</div>
@@ -647,6 +773,150 @@ export function CreditCards() {
             </div>
           ))}
         </div>
+
+        {/* Edit Card Dialog */}
+        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Edit Card</DialogTitle>
+            </DialogHeader>
+            <Form {...editForm}>
+              <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField
+                    control={editForm.control}
+                    name="type"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Card Brand</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select brand" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="visa">Visa</SelectItem>
+                            <SelectItem value="mastercard">Mastercard</SelectItem>
+                            <SelectItem value="amex">American Express</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={editForm.control}
+                    name="cardType"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Card Type</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select type" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="debit">Debit</SelectItem>
+                            <SelectItem value="credit">Credit</SelectItem>
+                            <SelectItem value="platinum">Platinum</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <FormField
+                  control={editForm.control}
+                  name="lastFour"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Last Four Digits</FormLabel>
+                      <FormControl>
+                        <Input {...field} placeholder="1234" maxLength={5} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={editForm.control}
+                  name="cardholderName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Cardholder Name</FormLabel>
+                      <FormControl>
+                        <Input {...field} placeholder="JOHN DOE" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField
+                    control={editForm.control}
+                    name="expiryDate"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Expiry Date</FormLabel>
+                        <FormControl>
+                          <Input {...field} placeholder="MM/YY" maxLength={5} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={editForm.control}
+                    name="balance"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Current Balance</FormLabel>
+                        <FormControl>
+                          <Input {...field} placeholder="0.00" type="number" step="0.01" />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <FormField
+                  control={editForm.control}
+                  name="creditLimit"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Credit Limit (Optional)</FormLabel>
+                      <FormControl>
+                        <Input {...field} placeholder="5000.00" type="number" step="0.01" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <div className="flex justify-end gap-2">
+                  <Button 
+                    type="button" 
+                    variant="outline" 
+                    onClick={() => {
+                      setIsEditDialogOpen(false);
+                      setEditingCard(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button 
+                    type="submit" 
+                    disabled={editCardMutation.isPending}
+                  >
+                    {editCardMutation.isPending ? "Saving..." : "Save Changes"}
+                  </Button>
+                </div>
+              </form>
+            </Form>
+          </DialogContent>
+        </Dialog>
       </CardContent>
     </Card>
   );

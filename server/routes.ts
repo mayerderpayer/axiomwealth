@@ -73,7 +73,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/transactions", async (req, res) => {
     try {
       const limit = req.query.limit ? parseInt(req.query.limit as string) : undefined;
-      const transactions = await storage.getTransactions(limit);
+      const selectedCard = await storage.getSelectedCard();
+      
+      const transactions = selectedCard
+        ? await storage.getTransactionsByCard(selectedCard.id)
+        : await storage.getTransactions(limit);
+      
       res.json(transactions);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch transactions" });
@@ -82,10 +87,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/transactions/categories", async (req, res) => {
     try {
-      const categories = await storage.getTransactionsByCategory();
+      const selectedCard = await storage.getSelectedCard();
+      const categories = selectedCard 
+        ? await storage.getTransactionsByCategoryForCard(selectedCard.id)
+        : await storage.getTransactionsByCategory();
       res.json(categories);
     } catch (error) {
-      res.status(500).json({ message: "Failed to fetch transaction categories" });
+      console.error("Transaction categories error:", error);
+      res.status(500).json({ message: "Failed to fetch transaction categories", error: error instanceof Error ? error.message : String(error) });
     }
   });
 
@@ -134,6 +143,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.delete("/api/cards/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteCard(req.params.id);
+      if (!deleted) {
+        res.status(404).json({ message: "Card not found" });
+        return;
+      }
+      res.json({ message: "Card deleted successfully" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete card" });
+    }
+  });
+
   // Balance History
   app.get("/api/balance-history", async (req, res) => {
     try {
@@ -168,30 +190,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Analytics
   app.get("/api/analytics/overview", async (req, res) => {
     try {
-      const [totalBalance, monthlySpending, monthlyIncome, investmentValue] = await Promise.all([
-        storage.getTotalBalance(),
-        storage.getMonthlySpending(),
-        storage.getMonthlyIncome(),
-        storage.getInvestmentValue()
-      ]);
+      const selectedCard = await storage.getSelectedCard();
+      
+      let totalBalance, monthlySpending, monthlyIncome;
+      
+      if (selectedCard) {
+        totalBalance = selectedCard.balance;
+        monthlySpending = await storage.getMonthlySpendingByCard(selectedCard.id);
+        monthlyIncome = await storage.getMonthlyIncomeByCard(selectedCard.id);
+      } else {
+        totalBalance = await storage.getTotalBalance();
+        monthlySpending = await storage.getMonthlySpending();
+        monthlyIncome = await storage.getMonthlyIncome();
+      }
+      
+      const investmentValue = await storage.getInvestmentValue();
 
       res.json({
         totalBalance,
         monthlySpending,
         monthlyIncome,
-        investmentValue
+        investmentValue,
+        selectedCardId: selectedCard?.id || null
       });
     } catch (error) {
-      res.status(500).json({ message: "Failed to fetch analytics overview" });
+      console.error("Analytics overview error:", error);
+      res.status(500).json({ message: "Failed to fetch analytics overview", error: error instanceof Error ? error.message : String(error) });
     }
   });
 
   app.get("/api/analytics/trends", async (req, res) => {
     try {
-      const trends = await storage.getMonthlyTrends();
+      const selectedCard = await storage.getSelectedCard();
+      const trends = selectedCard 
+        ? await storage.getMonthlyTrendsByCard(selectedCard.id) 
+        : await storage.getMonthlyTrends();
       res.json(trends);
     } catch (error) {
-      res.status(500).json({ message: "Failed to fetch monthly trends" });
+      console.error("Analytics trends error:", error);
+      res.status(500).json({ message: "Failed to fetch monthly trends", error: error instanceof Error ? error.message : String(error) });
     }
   });
 

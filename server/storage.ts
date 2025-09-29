@@ -54,9 +54,13 @@ export interface IStorage {
 
   // Analytics
   getMonthlyTrends(): Promise<{ month: string; income: string; spending: string }[]>;
+  getMonthlyTrendsByCard(cardId: string): Promise<{ month: string; income: string; spending: string }[]>;
   getTotalBalance(): Promise<string>;
   getMonthlySpending(): Promise<string>;
+  getMonthlySpendingByCard(cardId: string): Promise<string>;
   getMonthlyIncome(): Promise<string>;
+  getMonthlyIncomeByCard(cardId: string): Promise<string>;
+  getTransactionsByCategoryForCard(cardId: string): Promise<{ category: string; amount: string; count: number }[]>;
   getInvestmentValue(): Promise<string>;
 }
 
@@ -413,6 +417,81 @@ export class MemStorage implements IStorage {
     const portfolioHistory = await this.getPortfolioHistory();
     const latest = portfolioHistory[portfolioHistory.length - 1];
     return latest?.value || "0.00";
+  }
+
+  async getMonthlySpendingByCard(cardId: string): Promise<string> {
+    const currentMonth = new Date();
+    const startOfMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
+    
+    const monthlyExpenses = Array.from(this.transactions.values())
+      .filter(t => t.type === 'expense' && t.cardId === cardId && new Date(t.date) >= startOfMonth)
+      .reduce((sum, t) => sum + Math.abs(parseFloat(t.amount)), 0);
+    
+    return monthlyExpenses.toFixed(2);
+  }
+
+  async getMonthlyIncomeByCard(cardId: string): Promise<string> {
+    const currentMonth = new Date();
+    const startOfMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
+    
+    const monthlyIncome = Array.from(this.transactions.values())
+      .filter(t => t.type === 'income' && t.cardId === cardId && new Date(t.date) >= startOfMonth)
+      .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+    
+    return monthlyIncome.toFixed(2);
+  }
+
+  async getMonthlyTrendsByCard(cardId: string): Promise<{ month: string; income: string; spending: string }[]> {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const currentYear = new Date().getFullYear();
+    
+    const cardTransactions = Array.from(this.transactions.values())
+      .filter(t => t.cardId === cardId);
+    
+    return months.map((month, index) => {
+      const monthStart = new Date(currentYear, index, 1);
+      const monthEnd = new Date(currentYear, index + 1, 0);
+      
+      const monthTransactions = cardTransactions.filter(t => {
+        const transactionDate = new Date(t.date);
+        return transactionDate >= monthStart && transactionDate <= monthEnd;
+      });
+      
+      const income = monthTransactions
+        .filter(t => t.type === 'income')
+        .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+      
+      const spending = monthTransactions
+        .filter(t => t.type === 'expense')
+        .reduce((sum, t) => sum + Math.abs(parseFloat(t.amount)), 0);
+      
+      return {
+        month,
+        income: income.toFixed(2),
+        spending: spending.toFixed(2)
+      };
+    });
+  }
+
+  async getTransactionsByCategoryForCard(cardId: string): Promise<{ category: string; amount: string; count: number }[]> {
+    const categoryMap = new Map<string, { total: number; count: number }>();
+    
+    Array.from(this.transactions.values())
+      .filter(t => t.type === 'expense' && t.cardId === cardId)
+      .forEach(transaction => {
+        const amount = Math.abs(parseFloat(transaction.amount));
+        const existing = categoryMap.get(transaction.category) || { total: 0, count: 0 };
+        categoryMap.set(transaction.category, {
+          total: existing.total + amount,
+          count: existing.count + 1
+        });
+      });
+
+    return Array.from(categoryMap.entries()).map(([category, data]) => ({
+      category,
+      amount: data.total.toFixed(2),
+      count: data.count
+    }));
   }
 
   async getSelectedCard(): Promise<Card | undefined> {
