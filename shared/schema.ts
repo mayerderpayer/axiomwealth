@@ -13,6 +13,14 @@ export const cards = pgTable("cards", {
   balance: decimal("balance", { precision: 12, scale: 2 }).notNull().default("0.00"),
   creditLimit: decimal("credit_limit", { precision: 12, scale: 2 }),
   gradient: text("gradient").notNull(), // CSS gradient class
+  isSelected: text("is_selected").notNull().default("false"), // Track selected card
+});
+
+export const balanceHistory = pgTable("balance_history", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  cardId: varchar("card_id").references(() => cards.id),
+  balance: decimal("balance", { precision: 12, scale: 2 }).notNull(),
+  timestamp: timestamp("timestamp").notNull().defaultNow(),
 });
 
 export const transactions = pgTable("transactions", {
@@ -74,6 +82,11 @@ export const insertUserSettingsSchema = createInsertSchema(userSettings).omit({
   id: true,
 });
 
+export const insertBalanceHistorySchema = createInsertSchema(balanceHistory).omit({
+  id: true,
+  timestamp: true,
+});
+
 export type Card = typeof cards.$inferSelect;
 export type InsertCard = z.infer<typeof insertCardSchema>;
 
@@ -88,3 +101,6 @@ export type InsertPortfolioValue = z.infer<typeof insertPortfolioValueSchema>;
 
 export type UserSettings = typeof userSettings.$inferSelect;
 export type InsertUserSettings = z.infer<typeof insertUserSettingsSchema>;
+
+export type BalanceHistory = typeof balanceHistory.$inferSelect;
+export type InsertBalanceHistory = z.infer<typeof insertBalanceHistorySchema>;

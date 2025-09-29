@@ -29,6 +29,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/cards/selected", async (req, res) => {
+    try {
+      const selectedCard = await storage.getSelectedCard();
+      res.json(selectedCard);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch selected card" });
+    }
+  });
+
+  app.post("/api/cards/:id/select", async (req, res) => {
+    try {
+      const selectedCard = await storage.selectCard(req.params.id);
+      if (!selectedCard) {
+        res.status(404).json({ message: "Card not found" });
+        return;
+      }
+      res.json(selectedCard);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to select card" });
+    }
+  });
+
+  app.patch("/api/cards/:id", async (req, res) => {
+    try {
+      const validatedData = insertCardSchema.partial().parse(req.body);
+      const updatedCard = await storage.updateCard(req.params.id, validatedData);
+      if (!updatedCard) {
+        res.status(404).json({ message: "Card not found" });
+        return;
+      }
+      res.json(updatedCard);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid card data", errors: error.errors });
+      } else {
+        res.status(500).json({ message: "Failed to update card" });
+      }
+    }
+  });
+
   // Transactions
   app.get("/api/transactions", async (req, res) => {
     try {
@@ -60,6 +100,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } else {
         res.status(500).json({ message: "Failed to create transaction" });
       }
+    }
+  });
+
+  app.patch("/api/transactions/:id", async (req, res) => {
+    try {
+      const validatedData = insertTransactionSchema.partial().parse(req.body);
+      const updatedTransaction = await storage.updateTransaction(req.params.id, validatedData);
+      if (!updatedTransaction) {
+        res.status(404).json({ message: "Transaction not found" });
+        return;
+      }
+      res.json(updatedTransaction);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid transaction data", errors: error.errors });
+      } else {
+        res.status(500).json({ message: "Failed to update transaction" });
+      }
+    }
+  });
+
+  app.delete("/api/transactions/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteTransaction(req.params.id);
+      if (!deleted) {
+        res.status(404).json({ message: "Transaction not found" });
+        return;
+      }
+      res.json({ message: "Transaction deleted successfully" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete transaction" });
+    }
+  });
+
+  // Balance History
+  app.get("/api/balance-history", async (req, res) => {
+    try {
+      const cardId = req.query.cardId as string | undefined;
+      const history = await storage.getBalanceHistory(cardId);
+      res.json(history);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch balance history" });
     }
   });
 

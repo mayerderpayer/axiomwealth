@@ -8,7 +8,9 @@ import {
   type PortfolioValue,
   type InsertPortfolioValue,
   type UserSettings,
-  type InsertUserSettings
+  type InsertUserSettings,
+  type BalanceHistory,
+  type InsertBalanceHistory
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -16,8 +18,10 @@ export interface IStorage {
   // Cards
   getCards(): Promise<Card[]>;
   getCard(id: string): Promise<Card | undefined>;
+  getSelectedCard(): Promise<Card | undefined>;
   createCard(card: InsertCard): Promise<Card>;
   updateCard(id: string, card: Partial<InsertCard>): Promise<Card | undefined>;
+  selectCard(id: string): Promise<Card | undefined>;
   deleteCard(id: string): Promise<boolean>;
 
   // Transactions
@@ -40,6 +44,14 @@ export interface IStorage {
   getUserSettings(userId?: string): Promise<UserSettings | undefined>;
   updateUserSettings(userId: string, settings: Partial<InsertUserSettings>): Promise<UserSettings>;
 
+  // Balance History
+  getBalanceHistory(cardId?: string): Promise<BalanceHistory[]>;
+  addBalanceHistory(entry: InsertBalanceHistory): Promise<BalanceHistory>;
+
+  // Transactions with automatic calculation
+  updateTransaction(id: string, transaction: Partial<InsertTransaction>): Promise<Transaction | undefined>;
+  deleteTransaction(id: string): Promise<boolean>;
+
   // Analytics
   getMonthlyTrends(): Promise<{ month: string; income: string; spending: string }[]>;
   getTotalBalance(): Promise<string>;
@@ -54,6 +66,7 @@ export class MemStorage implements IStorage {
   private stocks: Map<string, Stock>;
   private portfolioHistory: Map<string, PortfolioValue>;
   private userSettings: Map<string, UserSettings>;
+  private balanceHistory: Map<string, BalanceHistory>;
 
   constructor() {
     this.cards = new Map();
@@ -61,6 +74,7 @@ export class MemStorage implements IStorage {
     this.stocks = new Map();
     this.portfolioHistory = new Map();
     this.userSettings = new Map();
+    this.balanceHistory = new Map();
     this.initializeData();
   }
 
@@ -76,7 +90,8 @@ export class MemStorage implements IStorage {
         cardType: "debit",
         balance: "8450.67",
         creditLimit: null,
-        gradient: "card-gradient-visa"
+        gradient: "card-gradient-visa",
+        isSelected: "true"
       },
       {
         id: randomUUID(),
@@ -87,7 +102,8 @@ export class MemStorage implements IStorage {
         cardType: "credit",
         balance: "2340.23",
         creditLimit: "5000.00",
-        gradient: "card-gradient-mastercard"
+        gradient: "card-gradient-mastercard",
+        isSelected: "false"
       },
       {
         id: randomUUID(),
@@ -98,7 +114,8 @@ export class MemStorage implements IStorage {
         cardType: "platinum",
         balance: "13789.52",
         creditLimit: "25000.00",
-        gradient: "card-gradient-amex"
+        gradient: "card-gradient-amex",
+        isSelected: "false"
       }
     ];
 
@@ -235,7 +252,8 @@ export class MemStorage implements IStorage {
       ...insertCard, 
       id,
       balance: insertCard.balance || "0.00",
-      creditLimit: insertCard.creditLimit || null
+      creditLimit: insertCard.creditLimit || null,
+      isSelected: insertCard.isSelected || "false"
     };
     this.cards.set(id, card);
     return card;
@@ -297,17 +315,6 @@ export class MemStorage implements IStorage {
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }
 
-  async createTransaction(insertTransaction: InsertTransaction): Promise<Transaction> {
-    const id = randomUUID();
-    const transaction: Transaction = { 
-      ...insertTransaction, 
-      id,
-      date: new Date(),
-      cardId: insertTransaction.cardId || null
-    };
-    this.transactions.set(id, transaction);
-    return transaction;
-  }
 
   async getStocks(): Promise<Stock[]> {
     return Array.from(this.stocks.values());
@@ -406,6 +413,115 @@ export class MemStorage implements IStorage {
     const portfolioHistory = await this.getPortfolioHistory();
     const latest = portfolioHistory[portfolioHistory.length - 1];
     return latest?.value || "0.00";
+  }
+
+  async getSelectedCard(): Promise<Card | undefined> {
+    return Array.from(this.cards.values()).find(card => card.isSelected === "true");
+  }
+
+  async selectCard(id: string): Promise<Card | undefined> {
+    // First, unselect all cards
+    Array.from(this.cards.values()).forEach(card => {
+      card.isSelected = "false";
+      this.cards.set(card.id, card);
+    });
+
+    // Then select the requested card
+    const card = this.cards.get(id);
+    if (card) {
+      card.isSelected = "true";
+      this.cards.set(id, card);
+      return card;
+    }
+    return undefined;
+  }
+
+  async getBalanceHistory(cardId?: string): Promise<BalanceHistory[]> {
+    let history = Array.from(this.balanceHistory.values());
+    if (cardId) {
+      history = history.filter(entry => entry.cardId === cardId);
+    }
+    return history.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+  }
+
+  async addBalanceHistory(entry: InsertBalanceHistory): Promise<BalanceHistory> {
+    const id = randomUUID();
+    const balanceEntry: BalanceHistory = {
+      ...entry,
+      id,
+      timestamp: new Date()
+    };
+    this.balanceHistory.set(id, balanceEntry);
+    return balanceEntry;
+  }
+
+  async updateTransaction(id: string, updateTransaction: Partial<InsertTransaction>): Promise<Transaction | undefined> {
+    const transaction = this.transactions.get(id);
+    if (!transaction) return undefined;
+
+    const oldAmount = parseFloat(transaction.amount);
+    const updatedTransaction = { ...transaction, ...updateTransaction };
+    this.transactions.set(id, updatedTransaction);
+
+    // Automatically update card balance if amount changed and transaction has a cardId
+    if (updateTransaction.amount && transaction.cardId) {
+      const newAmount = parseFloat(updateTransaction.amount);
+      const difference = newAmount - oldAmount;
+      await this.updateCardBalance(transaction.cardId, difference);
+    }
+
+    return updatedTransaction;
+  }
+
+  async deleteTransaction(id: string): Promise<boolean> {
+    const transaction = this.transactions.get(id);
+    if (!transaction) return false;
+
+    // Automatically adjust card balance when deleting transaction
+    if (transaction.cardId) {
+      const amount = parseFloat(transaction.amount);
+      await this.updateCardBalance(transaction.cardId, -amount);
+    }
+
+    return this.transactions.delete(id);
+  }
+
+  private async updateCardBalance(cardId: string, amountChange: number): Promise<void> {
+    const card = this.cards.get(cardId);
+    if (!card) return;
+
+    const currentBalance = parseFloat(card.balance);
+    const newBalance = currentBalance + amountChange;
+    
+    // Update card balance
+    card.balance = newBalance.toFixed(2);
+    this.cards.set(cardId, card);
+
+    // Add to balance history
+    await this.addBalanceHistory({
+      cardId: cardId,
+      balance: card.balance
+    });
+  }
+
+  // Override createTransaction to automatically update balances
+  async createTransaction(insertTransaction: InsertTransaction): Promise<Transaction> {
+    const id = randomUUID();
+    const transaction: Transaction = { 
+      ...insertTransaction, 
+      id,
+      date: new Date(),
+      cardId: insertTransaction.cardId || null
+    };
+    this.transactions.set(id, transaction);
+
+    // Automatically update card balance when creating transaction
+    if (transaction.cardId) {
+      const amount = parseFloat(transaction.amount);
+      await this.updateCardBalance(transaction.cardId, amount);
+    }
+
+    return transaction;
   }
 }
 
