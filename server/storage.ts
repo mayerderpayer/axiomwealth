@@ -447,8 +447,9 @@ export class MemStorage implements IStorage {
   async addBalanceHistory(entry: InsertBalanceHistory): Promise<BalanceHistory> {
     const id = randomUUID();
     const balanceEntry: BalanceHistory = {
-      ...entry,
       id,
+      cardId: entry.cardId || null,
+      balance: entry.balance,
       timestamp: new Date()
     };
     this.balanceHistory.set(id, balanceEntry);
